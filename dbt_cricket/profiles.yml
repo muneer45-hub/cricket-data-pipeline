@@ -1,0 +1,18 @@
+# Connection settings for dbt.
+#
+# No secrets are written here: every value is read from an environment
+# variable, which run_dbt.sh loads from the .env file. That is why this
+# file is safe to commit to GitHub.
+
+cricket:
+  target: dev
+  outputs:
+    dev:
+      type: postgres
+      host: "{{ env_var('DB_HOST', 'localhost') }}"
+      port: "{{ env_var('DB_PORT', '5432') | int }}"
+      dbname: "{{ env_var('DB_NAME') }}"
+      user: "{{ env_var('DB_USER') }}"
+      password: "{{ env_var('DB_PASSWORD') }}"
+      schema: public
+      threads: 4

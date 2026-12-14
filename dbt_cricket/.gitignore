@@ -1,0 +1,5 @@
+# Files dbt generates on every run - no need to keep them in git
+target/
+logs/
+dbt_packages/
+.user.yml

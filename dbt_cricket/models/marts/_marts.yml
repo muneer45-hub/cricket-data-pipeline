@@ -1,0 +1,206 @@
+version: 2
+
+# Documentation and tests for the Gold layer.
+#   unique / not_null  -> every key identifies exactly one row
+#   relationships      -> every key in a fact table exists in its dimension
+#   accepted_values    -> a column only contains the values we expect
+
+models:
+  # ---------------------------------------------------------------- dimensions
+  - name: dim_date
+    description: One row per calendar day. Shared by IPL and recent-match facts.
+    columns:
+      - name: date_key
+        description: Date as a number, YYYYMMDD.
+        data_tests:
+          - unique
+          - not_null
+
+  - name: dim_team
+    description: One row per IPL team (old team names mapped to the current name).
+    columns:
+      - name: team_key
+        description: Surrogate key.
+        data_tests:
+          - unique
+          - not_null
+      - name: team_name
+        data_tests:
+          - unique
+          - not_null
+
+  - name: dim_player
+    description: One row per player in the IPL data.
+    columns:
+      - name: player_key
+        description: Surrogate key.
+        data_tests:
+          - unique
+          - not_null
+      - name: player_name
+        data_tests:
+          - unique
+          - not_null
+
+  - name: dim_venue
+    description: One row per ground.
+    columns:
+      - name: venue_key
+        description: Surrogate key.
+        data_tests:
+          - unique
+          - not_null
+      - name: venue_name
+        data_tests:
+          - unique
+          - not_null
+
+  # --------------------------------------------------------------------- facts
+  - name: fact_matches
+    description: One row per IPL match.
+    columns:
+      - name: match_id
+        description: Cricsheet match id (natural key).
+        data_tests:
+          - unique
+          - not_null
+      - name: date_key
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_date')
+                field: date_key
+      - name: venue_key
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_venue')
+                field: venue_key
+      - name: team1_key
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_team')
+                field: team_key
+      - name: team2_key
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_team')
+                field: team_key
+      - name: winner_key
+        description: NULL for ties and no-results.
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('dim_team')
+                field: team_key
+      - name: toss_decision
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['bat', 'field']
+      - name: result
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['win', 'tie', 'no result']
+
+  - name: fact_deliveries
+    description: One row per ball bowled in the IPL.
+    columns:
+      - name: delivery_id
+        description: match id + innings + over + ball.
+        data_tests:
+          - unique
+          - not_null
+      - name: match_id
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('fact_matches')
+                field: match_id
+      - name: batting_team_key
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_team')
+                field: team_key
+      - name: bowling_team_key
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_team')
+                field: team_key
+      - name: batter_key
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_player')
+                field: player_key
+      - name: bowler_key
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_player')
+                field: player_key
+
+  - name: fact_recent_matches
+    description: >
+      One row per current or recent match from CricAPI, as of the last
+      pipeline run. Separate subject area from the IPL tables.
+    columns:
+      - name: match_id
+        description: CricAPI match id (UUID, natural key).
+        data_tests:
+          - unique
+          - not_null
+      - name: date_key
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('dim_date')
+                field: date_key
+      - name: match_state
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['Finished', 'In progress', 'Not started']
+
+  # ----------------------------------------------------------------- summaries
+  - name: agg_batting_stats
+    description: Career batting statistics per player (super overs excluded).
+    columns:
+      - name: player_key
+        data_tests:
+          - unique
+          - not_null
+
+  - name: agg_bowling_stats
+    description: Career bowling statistics per player (super overs excluded).
+    columns:
+      - name: player_key
+        data_tests:
+          - unique
+          - not_null
+
+  - name: agg_team_season
+    description: Matches, wins and win percentage per team and season.
+    columns:
+      - name: team_key
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_team')
+                field: team_key

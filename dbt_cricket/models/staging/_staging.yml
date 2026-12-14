@@ -1,0 +1,36 @@
+version: 2
+
+models:
+  - name: stg_ipl_matches
+    description: Cleaned IPL matches with standard team names and tidy venue names.
+    columns:
+      - name: match_id
+        description: Cricsheet match id (natural key).
+        data_tests:
+          - unique
+          - not_null
+
+  - name: stg_ipl_deliveries
+    description: Cleaned IPL deliveries, one row per ball.
+    columns:
+      - name: delivery_id
+        description: match id + innings + over + ball, joined with dashes.
+        data_tests:
+          - unique
+          - not_null
+
+  - name: stg_cricapi_matches
+    description: Current and recent matches from CricAPI.
+    columns:
+      - name: match_id
+        description: CricAPI match id (UUID, natural key).
+        data_tests:
+          - unique
+          - not_null
+
+  - name: stg_cricapi_match_scores
+    description: Innings scores for CricAPI matches.
+    columns:
+      - name: match_id
+        data_tests:
+          - not_null

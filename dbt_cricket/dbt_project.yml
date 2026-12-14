@@ -1,0 +1,29 @@
+# Main configuration file of the dbt project.
+
+name: cricket
+version: "1.0.0"
+
+# Which connection (from profiles.yml) this project uses
+profile: cricket
+
+model-paths: ["models"]
+macro-paths: ["macros"]
+test-paths: ["tests"]
+
+clean-targets:
+  - target
+  - dbt_packages
+
+models:
+  cricket:
+    # Staging: light cleaning of the Silver tables.
+    # Views store no data - they are just saved queries.
+    staging:
+      +materialized: view
+      +schema: staging
+
+    # Marts: the Gold layer (star schema + summary tables).
+    # Tables are stored physically, so dashboards read them fast.
+    marts:
+      +materialized: table
+      +schema: gold

@@ -1,0 +1,24 @@
+version: 2
+
+# Sources = tables that already exist in the database (dbt did not create them).
+# Declaring them here lets models refer to them with {{ source(...) }}, and
+# dbt can draw them in the lineage graph.
+
+sources:
+  - name: cricsheet
+    description: IPL ball-by-ball history, loaded by loading/silver_to_postgres.py
+    schema: silver
+    tables:
+      - name: ipl_matches
+        description: One row per IPL match
+      - name: ipl_deliveries
+        description: One row per ball bowled
+
+  - name: cricapi
+    description: Current and recent matches, loaded by loading/load_to_postgres.py
+    schema: public
+    tables:
+      - name: matches
+        description: One row per match (upserted on every run)
+      - name: match_scores
+        description: One row per innings of a match
