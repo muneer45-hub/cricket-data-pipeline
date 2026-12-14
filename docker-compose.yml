@@ -1,4 +1,7 @@
 services:
+  # ---------------------------------------------------------------------------
+  # PostgreSQL: the data warehouse (and where Airflow keeps its own records)
+  # ---------------------------------------------------------------------------
   postgres:
     image: postgres:16
     container_name: cricket_postgres
@@ -15,6 +18,41 @@ services:
       test: ["CMD-SHELL", "pg_isready -U ${DB_USER} -d ${DB_NAME}"]
       interval: 5s
       retries: 10
+
+  # ---------------------------------------------------------------------------
+  # Airflow: schedules and runs the pipeline (web UI on http://localhost:8080)
+  # ---------------------------------------------------------------------------
+  airflow:
+    build:
+      context: .
+      dockerfile: airflow/Dockerfile
+    container_name: cricket_airflow
+    # Run as the same user id that owns the project files, so the tasks can
+    # write to data/ and dbt_cricket/. 1000 is the usual id on Linux.
+    user: "${AIRFLOW_UID:-1000}:0"
+    depends_on:
+      postgres:
+        condition: service_healthy      # wait until the database is ready
+    env_file:
+      - .env                            # API key and database settings
+    environment:
+      # Inside Docker the database is reached by its service name,
+      # not "localhost". These two values override the ones from .env.
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      # airflow/start.sh creates Airflow's own metadata database and sets the
+      # connection to it, so skip the image's built-in database check
+      CONNECTION_CHECK_MAX_COUNT: "0"
+      AIRFLOW__CORE__DAGS_FOLDER: /opt/airflow/project/dags
+      AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+      # Development setting: open the web UI without a login.
+      # Do not use this on a machine that other people can reach.
+      AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_ALL_ADMINS: "true"
+    volumes:
+      - .:/opt/airflow/project          # the whole project, including data/
+    ports:
+      - "8080:8080"
+    command: ["bash", "/opt/airflow/project/airflow/start.sh"]
 
 volumes:
   pgdata:

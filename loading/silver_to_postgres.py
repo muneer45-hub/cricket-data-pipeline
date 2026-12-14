@@ -37,7 +37,13 @@ TABLES = {
 }
 
 # Spark talks to databases through JDBC and needs a driver for each database.
-# Spark downloads this PostgreSQL driver automatically the first time.
+# There are two ways to give Spark the PostgreSQL driver:
+#   1. SPARK_JDBC_JAR is set  -> use that driver file. The Airflow image
+#      downloads the driver once while it is built and sets this variable,
+#      so the pipeline does not depend on the internet for it at run time.
+#   2. Otherwise              -> let Spark download the driver by name
+#      (used when running the script by hand outside Docker).
+JDBC_DRIVER_JAR = os.getenv("SPARK_JDBC_JAR")
 JDBC_DRIVER_PACKAGE = "org.postgresql:postgresql:42.7.4"
 
 logging.basicConfig(
@@ -75,13 +81,18 @@ def create_schema(db: dict) -> None:
 
 
 def create_spark_session() -> SparkSession:
-    spark = (
+    builder = (
         SparkSession.builder
         .appName("silver_parquet_to_postgres")
         .master("local[*]")
-        .config("spark.jars.packages", JDBC_DRIVER_PACKAGE)
-        .getOrCreate()
     )
+
+    if JDBC_DRIVER_JAR:
+        builder = builder.config("spark.jars", JDBC_DRIVER_JAR)
+    else:
+        builder = builder.config("spark.jars.packages", JDBC_DRIVER_PACKAGE)
+
+    spark = builder.getOrCreate()
     spark.sparkContext.setLogLevel("WARN")
     return spark
 

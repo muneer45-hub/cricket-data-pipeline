@@ -1,0 +1,22 @@
+# OpenSSL settings for the Airflow container.
+#
+# The Airflow image ships a very new OpenSSL version. By default it starts
+# every HTTPS connection with a "post-quantum" key exchange, which makes the
+# first message of the connection much larger. Some networks (GitHub
+# Codespaces is one) drop that large message, so HTTPS requests hang and
+# then fail with "handshake operation timed out".
+#
+# This file tells OpenSSL to offer only the standard key-exchange groups.
+# These are the same ones browsers and other tools have used for years,
+# and they are still secure.
+
+openssl_conf = openssl_init
+
+[openssl_init]
+ssl_conf = ssl_sect
+
+[ssl_sect]
+system_default = system_default_sect
+
+[system_default_sect]
+Groups = X25519:P-256:P-384

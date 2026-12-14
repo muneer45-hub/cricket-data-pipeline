@@ -2,14 +2,14 @@
 
 End-to-end ELT pipeline that ingests real cricket data from two sources, processes it through Bronze, Silver and Gold layers (medallion architecture), and builds a tested star schema for analytics.
 
-**Tech stack:** Python, PostgreSQL, PySpark, dbt, Docker.
-Airflow orchestration and a dashboard are the next stages (see [Roadmap](#roadmap)).
+**Tech stack:** Python, PostgreSQL, PySpark, dbt, Apache Airflow, Docker.
+A dashboard is the next stage (see [Roadmap](#roadmap)).
 
 ## Data sources
 | Source | Type | Data | Load pattern |
 |---|---|---|---|
-| [CricketData.org](https://cricketdata.org) (CricAPI) | REST API | Current and recent matches | Batch, upsert |
-| [Cricsheet](https://cricsheet.org) | Bulk file download (zip of JSON) | Ball-by-ball IPL history (1,200+ matches) | Full snapshot |
+| [CricketData.org](https://cricketdata.org) (CricAPI) | REST API | Current and recent matches | Batch, 3 times a day, upsert |
+| [Cricsheet](https://cricsheet.org) | Bulk file download (zip of JSON) | Ball-by-ball IPL history (1,200+ matches) | Weekly full snapshot |
 
 ## Architecture (current)
 ```mermaid
@@ -29,23 +29,42 @@ flowchart LR
 | Silver | Cleaned, flattened, typed tables | `data/silver/` (Parquet) and PostgreSQL schemas `public`, `silver` |
 | Gold | Star schema and summary tables, built and tested by dbt | PostgreSQL schema `gold` |
 
+Airflow runs every step on a schedule, with one DAG per source:
+
+| DAG | Schedule (India time) | Tasks |
+|---|---|---|
+| `cricket_recent_matches` | 06:00, 14:00 and 22:00 every day | ingest from CricAPI → load to PostgreSQL → dbt build of the recent-match models |
+| `cricket_ipl_history` | Mondays at 05:00 | download Cricsheet → PySpark to Silver → load to PostgreSQL → full dbt build |
+
 ## Gold layer (star schema)
 The two sources cover different matches, so they are modelled as two subject areas that share one conformed date dimension.
 
 ```mermaid
-erDiagram
-    dim_date ||--o{ fact_matches : "date_key"
-    dim_venue ||--o{ fact_matches : "venue_key"
-    dim_team ||--o{ fact_matches : "team keys"
-    dim_player ||--o{ fact_matches : "player_of_match_key"
-    dim_date ||--o{ fact_deliveries : "date_key"
-    dim_team ||--o{ fact_deliveries : "team keys"
-    dim_player ||--o{ fact_deliveries : "player keys"
-    fact_matches ||--o{ fact_deliveries : "match_id"
-    dim_date ||--o{ fact_recent_matches : "date_key"
+flowchart TB
+    dim_venue["dim_venue"]
+    dim_team["dim_team"]
+    dim_player["dim_player"]
+    fact_matches["fact_matches<br/>one row per IPL match"]
+    fact_deliveries["fact_deliveries<br/>one row per ball"]
+    dim_date["dim_date<br/>shared by all facts"]
+    fact_recent_matches["fact_recent_matches<br/>one row per recent match"]
+
+    dim_venue --- fact_matches
+    dim_team --- fact_matches
+    dim_team --- fact_deliveries
+    dim_player --- fact_matches
+    dim_player --- fact_deliveries
+    fact_matches --- dim_date
+    fact_deliveries --- dim_date
+    dim_date --- fact_recent_matches
+
+    classDef fact fill:#e8f0fe,stroke:#4a6fa5,color:#1a1a1a
+    classDef dim fill:#f6f6f6,stroke:#888,color:#1a1a1a
+    class fact_matches,fact_deliveries,fact_recent_matches fact
+    class dim_venue,dim_team,dim_player,dim_date dim
 ```
 
-`fact_matches` and `fact_deliveries` come from Cricsheet (IPL history). `fact_recent_matches` comes from CricAPI and links only to `dim_date`.
+Blue boxes are fact tables, grey boxes are dimensions. `fact_matches` and `fact_deliveries` come from Cricsheet (IPL history). `fact_recent_matches` comes from CricAPI and links only to `dim_date`.
 
 | Table | Grain (one row per...) | Notes |
 |---|---|---|
@@ -61,6 +80,7 @@ erDiagram
 - **ELT with a medallion architecture.** Raw data is stored first (Bronze) and never changed. Business transformations run inside the database with dbt.
 - **Idempotent jobs.** The API load uses upsert, and the Spark and dbt jobs overwrite their outputs, so re-running any step gives the same result without duplicates.
 - **Batch, not real-time.** Each run takes a snapshot of the API. Scheduled runs keep it up to date.
+- **One schedule per source.** The API changes during the day and is refreshed three times a day within its free quota. The bulk history only changes when new matches are added, so it is refreshed weekly. Each DAG rebuilds only the dbt models it affects.
 - **No secrets in the repository.** The API key and database credentials are read from a git-ignored `.env` file.
 
 ## Project structure
@@ -80,8 +100,14 @@ cricket-data-pipeline/
 │   ├── models/marts/            #   dimensions, facts and summary tables (Gold)
 │   ├── macros/                  #   reusable SQL (team name standardisation)
 │   └── tests/                   #   custom data tests
-├── run_dbt.sh                   # Loads .env and runs dbt
-├── docker-compose.yml           # Stage 3: PostgreSQL container
+├── dags/
+│   └── cricket_pipeline.py      # Stage 6: the two Airflow DAGs
+├── airflow/
+│   ├── Dockerfile               # Stage 6: Airflow image with Java and the project packages
+│   ├── start.sh                 #   creates Airflow's metadata database and starts Airflow
+│   └── openssl.cnf              #   HTTPS compatibility settings for the container
+├── run_dbt.sh                   # Loads .env and runs dbt (for manual runs)
+├── docker-compose.yml           # Stages 3 and 6: PostgreSQL and Airflow containers
 ├── .env.example                 # Template for secrets and settings
 └── requirements.txt
 ```
@@ -140,8 +166,26 @@ cricket-data-pipeline/
   accepted values, and two custom tests (runs add up on every ball; the winner played in the match)
 - Models are linked with `ref()` and `source()`, so dbt builds them in dependency order
 
+## Stage 6 – Orchestration with Airflow
+`dags/cricket_pipeline.py`
+- Two DAGs, one per source, each with its own schedule (see the table under Architecture)
+- Each task runs one of the project's scripts with a `BashOperator`; dependencies between tasks decide the order
+- Every task retries twice, five minutes apart, before it is marked as failed
+- **Alerts:** when a task fails for good, a callback writes an alert to the task log and, if `ALERT_WEBHOOK_URL` is set, posts it to a Slack-compatible webhook
+- `catchup=False` and `max_active_runs=1`, so missed schedules are not replayed and runs never overlap
+
+`airflow/Dockerfile`, `airflow/start.sh`, `docker-compose.yml`
+- Extends the official Airflow 3 image with Java and a **separate virtual environment** for the project's packages
+  (PySpark, dbt, pandas), so they never conflict with Airflow's own dependencies
+- The PostgreSQL JDBC driver for Spark is downloaded once at build time, not on every run
+- Airflow keeps its metadata in its own `airflow` database on the same PostgreSQL server; the start script creates it
+  and URL-encodes the credentials, so passwords with special characters work
+- The project folder is mounted into the container, so the DAGs run the same scripts that can be run by hand
+- `airflow/openssl.cnf` sets standard TLS key-exchange groups, because some networks drop the larger
+  post-quantum handshake that newer OpenSSL versions send by default
+
 ## Setup
-Requirements: Python 3, Java 17 or newer (for PySpark), Docker, and a free API key from [CricketData.org](https://cricketdata.org).
+Requirements: Docker, and a free API key from [CricketData.org](https://cricketdata.org).
 The commands below are for Linux, macOS, GitHub Codespaces or Git Bash on Windows.
 
 ```bash
@@ -151,7 +195,18 @@ cd cricket-data-pipeline
 cp .env.example .env
 # open .env, paste your CricAPI key and choose a database password
 
-docker compose up -d           # start PostgreSQL and create the tables
+docker compose up -d --build   # start PostgreSQL and Airflow (the first build takes a few minutes)
+```
+
+Open the Airflow UI at http://localhost:8080, go to **Dags**, and switch on
+`cricket_ipl_history` first, then `cricket_recent_matches`. Each DAG starts its first run when it is switched on
+and then follows its schedule.
+
+### Running the steps by hand (without Airflow)
+This needs Python 3 and Java 17 or newer on your machine.
+
+```bash
+docker compose up -d postgres
 pip install -r requirements.txt
 ```
 
@@ -189,5 +244,5 @@ docker compose down
 - [x] Stage 3 – Docker Compose
 - [x] Stage 4 – Cricsheet backfill with PySpark (Bronze → Silver, Parquet)
 - [x] Stage 5 – dbt Gold models (star schema) + tests
-- [ ] Stage 6 – Airflow orchestration + alerts
+- [x] Stage 6 – Airflow orchestration + alerts
 - [ ] Stage 7 – Dashboard
