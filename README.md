@@ -1,9 +1,10 @@
 # Cricket Data Pipeline
 
-End-to-end ELT pipeline that ingests real cricket data from two sources, processes it through Bronze, Silver and Gold layers (medallion architecture), and builds a tested star schema for analytics.
+End-to-end ELT pipeline that ingests real cricket data from two sources, processes it through Bronze, Silver and Gold layers (medallion architecture), builds a tested star schema, and serves it to a Power BI dashboard.
 
-**Tech stack:** Python, PostgreSQL, PySpark, dbt, Apache Airflow, Docker.
-A dashboard is the next stage (see [Roadmap](#roadmap)).
+**Tech stack:** Python, PostgreSQL, PySpark, dbt, Apache Airflow, Docker, Power BI.
+
+![Cricket analytics dashboard](dashboard/Cricket_Dashboard.png)
 
 ## Data sources
 | Source | Type | Data | Load pattern |
@@ -11,7 +12,7 @@ A dashboard is the next stage (see [Roadmap](#roadmap)).
 | [CricketData.org](https://cricketdata.org) (CricAPI) | REST API | Current and recent matches | Batch, 3 times a day, upsert |
 | [Cricsheet](https://cricsheet.org) | Bulk file download (zip of JSON) | Ball-by-ball IPL history (1,200+ matches) | Weekly full snapshot |
 
-## Architecture (current)
+## Architecture
 ```mermaid
 flowchart LR
     A["CricAPI<br/>REST API"] --> B["Bronze<br/>raw JSON"]
@@ -21,6 +22,7 @@ flowchart LR
     F -->|Spark JDBC| G["Silver<br/>PostgreSQL tables"]
     E -->|dbt| H["Gold<br/>star schema"]
     G -->|dbt| H
+    H -->|import| I["Power BI<br/>dashboard"]
 ```
 
 | Layer | What it holds | Where |
@@ -73,7 +75,7 @@ Blue boxes are fact tables, grey boxes are dimensions. `fact_matches` and `fact_
 | `fact_matches` | IPL match | 1,243 rows |
 | `fact_deliveries` | ball bowled | 295,732 rows |
 | `fact_recent_matches` | current or recent match | Snapshot as of the last run |
-| `agg_batting_stats`, `agg_bowling_stats` | player | Career statistics for the dashboard |
+| `agg_batting_stats`, `agg_bowling_stats` | player | Career statistics, ready for quick SQL queries |
 | `agg_team_season` | team and season | Matches, wins and win percentage |
 
 ## Design notes
@@ -106,6 +108,9 @@ cricket-data-pipeline/
 │   ├── Dockerfile               # Stage 6: Airflow image with Java and the project packages
 │   ├── start.sh                 #   creates Airflow's metadata database and starts Airflow
 │   └── openssl.cnf              #   HTTPS compatibility settings for the container
+├── dashboard/
+│   ├── Cricket_Dashboard.pbix   # Stage 7: Power BI report
+│   └── Cricket_Dashboard.png    #   screenshot shown at the top of this README
 ├── run_dbt.sh                   # Loads .env and runs dbt (for manual runs)
 ├── docker-compose.yml           # Stages 3 and 6: PostgreSQL and Airflow containers
 ├── .env.example                 # Template for secrets and settings
@@ -161,7 +166,7 @@ cricket-data-pipeline/
   (for example Delhi Daredevils → Delhi Capitals) with a reusable macro, and tidy venue names
 - **Dimensions** with integer **surrogate keys**: `dim_team`, `dim_player`, `dim_venue`, and a conformed `dim_date`
 - **Fact tables**: `fact_matches`, `fact_deliveries` and `fact_recent_matches`
-- **Summary tables** for the dashboard: batting statistics, bowling statistics, team results per season
+- **Summary tables** for quick SQL queries: batting statistics, bowling statistics, team results per season
 - **59 data tests**: unique and not-null keys, relationships between facts and dimensions,
   accepted values, and two custom tests (runs add up on every ball; the winner played in the match)
 - Models are linked with `ref()` and `source()`, so dbt builds them in dependency order
@@ -183,6 +188,21 @@ cricket-data-pipeline/
 - The project folder is mounted into the container, so the DAGs run the same scripts that can be run by hand
 - `airflow/openssl.cnf` sets standard TLS key-exchange groups, because some networks drop the larger
   post-quantum handshake that newer OpenSSL versions send by default
+
+## Stage 7 – Dashboard with Power BI
+`dashboard/Cricket_Dashboard.pbix`
+- Imports the ten Gold tables from PostgreSQL; the report reads only the Gold layer
+- **Data model:** the star schema is rebuilt as relationships between the fact and dimension tables.
+  `dim_player` and `dim_team` are role-playing dimensions (batter and bowler, batting and bowling team),
+  so one relationship is active and the other is switched on inside the measure with `USERELATIONSHIP`
+- **DAX measures:** total matches, runs, wickets credited to bowlers, sixes, wins and batter runs
+- A report filter leaves out super overs, as official statistics do
+- **One page, two subject areas:**
+  - IPL history: four KPI cards, matches per season, wins by team, top run scorers and top wicket takers,
+    with season and team slicers
+  - Recent matches from CricAPI: a count and a table with format, state and score.
+    The season slicer is set not to filter this section
+- Figures were cross-checked against SQL on the Gold tables (for example the leading wicket taker's 233 wickets)
 
 ## Setup
 Requirements: Docker, and a free API key from [CricketData.org](https://cricketdata.org).
@@ -238,6 +258,13 @@ Stop the database (the data is kept in the volume):
 docker compose down
 ```
 
+### Opening the dashboard
+Open `dashboard/Cricket_Dashboard.pbix` in Power BI Desktop (Windows). The data is imported into the file,
+so the report opens without a running database.
+
+To refresh it with your own data, start PostgreSQL and point the report at it under
+**Transform data → Data source settings**. The file was built against `127.0.0.1:5433`, database `cricket`.
+
 ## Roadmap
 - [x] Stage 1 – API ingestion to Bronze
 - [x] Stage 2 – Load into PostgreSQL with upsert
@@ -245,4 +272,4 @@ docker compose down
 - [x] Stage 4 – Cricsheet backfill with PySpark (Bronze → Silver, Parquet)
 - [x] Stage 5 – dbt Gold models (star schema) + tests
 - [x] Stage 6 – Airflow orchestration + alerts
-- [ ] Stage 7 – Dashboard
+- [x] Stage 7 – Power BI dashboard
