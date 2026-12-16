@@ -1,8 +1,10 @@
 # Cricket Data Pipeline
 
+[![CI](https://github.com/muneer45-hub/cricket-data-pipeline/actions/workflows/ci.yml/badge.svg)](https://github.com/muneer45-hub/cricket-data-pipeline/actions/workflows/ci.yml)
+
 End-to-end ELT pipeline that ingests real cricket data from two sources, processes it through Bronze, Silver and Gold layers (medallion architecture), builds a tested star schema, and serves it to a Power BI dashboard.
 
-**Tech stack:** Python, PostgreSQL, PySpark, dbt, Apache Airflow, Docker, Power BI.
+**Tech stack:** Python, PostgreSQL, PySpark, dbt, Apache Airflow, Docker, Power BI, GitHub Actions.
 
 ![Cricket analytics dashboard](dashboard/Cricket_Dashboard.png)
 
@@ -108,6 +110,10 @@ cricket-data-pipeline/
 │   ├── Dockerfile               # Stage 6: Airflow image with Java and the project packages
 │   ├── start.sh                 #   creates Airflow's metadata database and starts Airflow
 │   └── openssl.cnf              #   HTTPS compatibility settings for the container
+├── .github/workflows/
+│   └── ci.yml                   # CI: checks that run on every push
+├── ci/
+│   └── check_dags.py            # CI: confirms that both Airflow DAGs load
 ├── dashboard/
 │   ├── Cricket_Dashboard.pbix   # Stage 7: Power BI report
 │   └── Cricket_Dashboard.png    #   screenshot shown at the top of this README
@@ -204,6 +210,14 @@ cricket-data-pipeline/
     The season slicer is set not to filter this section
 - Figures were cross-checked against SQL on the Gold tables (for example the leading wicket taker's 233 wickets)
 
+## Continuous integration with GitHub Actions
+`.github/workflows/ci.yml`, `ci/check_dags.py`
+- Runs automatically on every push to `main` and on every pull request
+- **Scripts and dbt project:** installs `requirements.txt`, compiles every Python script, and validates the dbt project
+  (models, `ref()` links and YAML files) with `dbt parse`
+- **Airflow DAGs:** installs the same Airflow version as the Docker image and confirms that both DAGs load without import errors
+- The checks validate the code only. They do not run the pipeline, so they need no API key and no database
+
 ## Setup
 Requirements: Docker, and a free API key from [CricketData.org](https://cricketdata.org).
 The commands below are for Linux, macOS, GitHub Codespaces or Git Bash on Windows.
@@ -273,3 +287,4 @@ To refresh it with your own data, start PostgreSQL and point the report at it un
 - [x] Stage 5 – dbt Gold models (star schema) + tests
 - [x] Stage 6 – Airflow orchestration + alerts
 - [x] Stage 7 – Power BI dashboard
+- [x] Continuous integration with GitHub Actions
