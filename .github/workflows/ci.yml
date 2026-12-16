@@ -1,0 +1,59 @@
+# Continuous integration: runs on every push and pull request.
+# It checks that the code still loads. It does not run the pipeline itself
+# (that is Airflow's job) and it needs no API key or database.
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  pipeline-code:
+    name: Scripts and dbt project
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download the repository
+        uses: actions/checkout@v5
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install the project packages
+        run: pip install -r requirements.txt
+
+      - name: Check that every Python script compiles
+        run: python -m compileall -q ingestion processing loading dags ci
+
+      - name: Check that the dbt project is valid
+        working-directory: dbt_cricket
+        env:
+          # Placeholder values: "dbt parse" reads the project but never connects.
+          DB_NAME: cricket
+          DB_USER: ci
+          DB_PASSWORD: ci
+        run: dbt parse
+
+  airflow-dags:
+    name: Airflow DAGs
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download the repository
+        uses: actions/checkout@v5
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Install Airflow (same version as the Docker image)
+        run: >
+          pip install "apache-airflow==3.4.0"
+          --constraint "https://raw.githubusercontent.com/apache/airflow/constraints-3.4.0/constraints-3.12.txt"
+
+      - name: Check that both DAGs load
+        run: python ci/check_dags.py
